@@ -76,6 +76,26 @@ pub fn имена(конфиг: &Value) -> Vec<String> {
     имена
 }
 
+/// Адреса серверов, записанные в выходах прямо адресом (IPv4), а не именем.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn адреса_в_конфиге(конфиг: &Value) -> Vec<String> {
+    let mut копия = конфиг.clone();
+    let mut итог: Vec<String> = Vec::new();
+    for выход in копия.get_mut("outbounds").and_then(|в| в.as_array_mut()).into_iter().flatten() {
+        for запись in записи_серверов(выход) {
+            if let Some(адрес) = запись.get("address").and_then(|а| а.as_str()) {
+                if let Ok(а) = адрес.trim().parse::<Ipv4Addr>() {
+                    let а = а.to_string();
+                    if !итог.contains(&а) {
+                        итог.push(а);
+                    }
+                }
+            }
+        }
+    }
+    итог
+}
+
 /// Вписать узнанные адреса: таблица имён ядра и указание выходам брать
 /// адрес из неё, а не у Windows.
 pub fn вписать(конфиг: &mut Value, адреса: &BTreeMap<String, Vec<Ipv4Addr>>) {

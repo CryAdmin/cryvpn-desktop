@@ -1,4 +1,4 @@
-# Ядро Xray, базы geoip/geosite и драйвер Wintun для сборки под Windows.
+# Ядро Xray, базы geoip/geosite, драйвер Wintun и sing-box для сборки под Windows.
 #
 # В репозиторий они не входят: это чужие бинарники. Версии и контрольные
 # суммы зафиксированы здесь. Скачанное сверяется с суммой, и при
@@ -29,6 +29,22 @@ Copy-Item (Join-Path $tmp 'xray\xray.exe'), (Join-Path $tmp 'xray\geoip.dat'), (
 Get-Verified $WintunUrl $WintunSha (Join-Path $tmp 'wintun.zip')
 Expand-Archive -LiteralPath (Join-Path $tmp 'wintun.zip') -DestinationPath (Join-Path $tmp 'wintun') -Force
 Copy-Item (Join-Path $tmp 'wintun\wintun\bin\amd64\wintun.dll') $dst -Force
+
+# sing-box — запасной способ поднять туннель (см. src-tauri/src/engine.rs).
+# Готовая сборка весит 82 МБ: в ней десятки протоколов, которые нам не
+# нужны. Собираем из исходников только с тем, что нужно туннелю (gVisor).
+# Исходники сверяем по коммиту тега.
+$SingBoxVersion = 'v1.14.4'
+$SingBoxCommit  = 'c005f35300ce76427dc285481ec5695f5b179cd2'
+git -c advice.detachedHead=false clone -q --depth 1 --branch $SingBoxVersion https://github.com/SagerNet/sing-box.git (Join-Path $tmp 'sing-box')
+$got = (git -C (Join-Path $tmp 'sing-box') rev-parse HEAD).Trim()
+if ($got -ne $SingBoxCommit) { throw "sing-box sources mismatch: expected $SingBoxCommit, got $got" }
+Push-Location (Join-Path $tmp 'sing-box')
+$env:CGO_ENABLED = '0'
+go build -tags with_gvisor -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X github.com/sagernet/sing-box/constant.Version=$($SingBoxVersion.TrimStart('v'))" -o (Join-Path $dst 'sing-box.exe') ./cmd/sing-box
+$code = $LASTEXITCODE
+Pop-Location
+if ($code -ne 0) { throw "sing-box build failed" }
 
 Remove-Item $tmp -Recurse -Force
 Get-ChildItem $dst | ForEach-Object { $_.Name + ' - ' + [math]::Round($_.Length/1MB,2) + ' MB' }

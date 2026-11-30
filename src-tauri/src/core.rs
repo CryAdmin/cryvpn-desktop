@@ -43,30 +43,22 @@ const ИМЯ_ТУННЕЛЯ: &str = "utun123";
 #[cfg(not(target_os = "macos"))]
 const ИМЯ_ТУННЕЛЯ: &str = "CryVPN";
 
-/// Чем поднимаем туннель. У разных движков разное поведение в сетях
-/// провайдеров: где-то лучше один, где-то другой. Поэтому выбор оставляем
-/// человеку, а не зашиваем намертво.
-#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum Движок {
-    /// Встроенный TUN самого ядра Xray. Работает с версии 26.1.23,
-    /// сам правит таблицу маршрутов.
-    XrayTun,
-}
-
-impl Default for Движок {
-    fn default() -> Self {
-        Движок::XrayTun
-    }
-}
+/// Чем поднимаем туннель — см. engine.rs. По умолчанию встроенный TUN Xray.
+pub use crate::engine::Движок;
 
 pub struct Туннель {
     процесс: Option<Child>,
+    /// sing-box, когда туннель держит он (см. engine.rs). При туннеле
+    /// самого Xray его нет.
+    помощник: Option<Child>,
     /// На macOS и Linux ядро запускает не приложение, а оболочка с правами root:
     /// обычной программе там туннель не поднять. Дочернего процесса у нас
     /// тогда нет, и жив ли туннель, узнаём по его порту учёта.
     внешний: bool,
     /// Уборка после прошлого отключения, идущая в фоне.
     уборка: Option<std::thread::JoinHandle<()>>,
+    /// Способ последнего подключения. Выбирают его только на Windows.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub движок: Движок,
     /// Где лежат ядро, драйвер и базы geoip. Кладём их в установщик:
     /// качать 16 МБ при первом подключении — это сорок секунд молчания,
@@ -89,7 +81,7 @@ impl Туннель {
         let внешний = отметка().is_some_and(|п| п.exists()) && порт_жив(ПОРТ_УЧЁТА);
         #[cfg(not(target_os = "android"))]
         let внешний = false;
-        Self { процесс: None, внешний, уборка: None, движок: Движок::default(), ресурсы }
+        Self { процесс: None, помощник: None, внешний, уборка: None, движок: Движок::XrayTun, ресурсы }
     }
 
     /// Где лежит ядро. На Android — в папке библиотек приложения:
@@ -137,6 +129,13 @@ impl Туннель {
             }
             return порт_жив(ПОРТ_УЧЁТА);
         }
+        // Туннель держит sing-box — без него трафик никуда не идёт, даже
+        // если Xray жив.
+        if let Some(помощник) = &mut self.помощник {
+            if !matches!(помощник.try_wait(), Ok(None)) {
+                return false;
+            }
+        }
         match &mut self.процесс {
             None => false,
             Some(дитя) => matches!(дитя.try_wait(), Ok(None)),
@@ -178,6 +177,16 @@ impl Туннель {
             return Err(format!(
                 "Сейчас включён другой VPN — {чужой}. Отключите его и нажмите ещё раз: два VPN одновременно мешают друг другу"
             ));
+        }
+
+        // Человек сам выбрал другой способ — у него своя дорожка, целиком
+        // отдельная (см. включить_особо). Путь по умолчанию ниже не меняется.
+        #[cfg(windows)]
+        {
+            self.движок = crate::engine::выбранный();
+            if self.движок != Движок::XrayTun {
+                return self.включить_особо(конфиг, &ядро).await;
+            }
         }
 
         // Защита от утечки встаёт раньше ядра: с первой же секунды наружу
@@ -471,7 +480,17 @@ impl Туннель {
     }
 
     pub fn выключить(&mut self) {
-        let был_запущен = self.процесс.is_some() || self.внешний;
+        let был_запущен = self.процесс.is_some() || self.внешний || self.помощник.is_some();
+        // sing-box снимаем первым: вместе с ним уходят адаптер и маршруты,
+        // и трафик не успевает упереться в уже закрытый Xray.
+        if let Some(mut помощник) = self.помощник.take() {
+            let _ = помощник.kill();
+            let _ = помощник.wait();
+        }
+        // Системный прокси возвращаем, каким он был. Не меняли — ничего не
+        // происходит: прежних настроек на диске нет.
+        #[cfg(windows)]
+        crate::sysproxy::вернуть();
         if let Some(mut дитя) = self.процесс.take() {
             let _ = дитя.kill();
             let _ = дитя.wait();
@@ -513,6 +532,7 @@ impl Туннель {
             let _ = std::fs::remove_file(п.join("current.json"));
             if был_запущен {
                 let _ = std::fs::rename(п.join("xray.log"), п.join("xray.prev.log"));
+                let _ = std::fs::rename(п.join("singbox.log"), п.join("singbox.prev.log"));
             }
         }
         if был_запущен {
@@ -609,6 +629,210 @@ fn счётчики_из_сводки() -> Option<Счётчики> {
         итог.принято += выход.get("downlink").and_then(|з| з.as_u64()).unwrap_or(0);
     }
     Some(итог)
+}
+
+/// Запасные способы на Windows: sing-box и системный прокси (engine.rs).
+///
+/// Дорожка целиком своя, путь по умолчанию её не касается. Общее с ним —
+/// только то, что уже проверено: сборка конфигурации, адреса серверов,
+/// запуск и ожидание Xray, защита от утечки.
+#[cfg(windows)]
+impl Туннель {
+    async fn включить_особо(&mut self, конфиг: &Value, ядро: &PathBuf) -> Result<(), String> {
+        let движок = self.движок;
+        let singbox = self.ресурсы.join("sing-box.exe");
+        if движок == Движок::SingBox && !singbox.exists() {
+            return Err("В установке нет sing-box — переустановите приложение или выберите туннель Xray".into());
+        }
+
+        let настройки = crate::settings::прочитать();
+        шаг_начать("защита от утечки", false);
+        let mut свои = vec![ядро.clone()];
+        if let Ok(приложение) = std::env::current_exe() {
+            свои.push(приложение);
+        }
+        if движок == Движок::SingBox {
+            свои.push(singbox.clone());
+        }
+        свои.extend(настройки.мимо_vpn.iter().map(|п| PathBuf::from(&п.путь)));
+        if движок == Движок::Прокси {
+            // Защита пропускает наружу только туннель, а туннеля здесь нет:
+            // с ней не работал бы весь интернет.
+            if настройки.защита {
+                return Err("Защита от утечки работает только с туннелем. Выключите её в настройках или выберите туннель Xray либо sing-box".into());
+            }
+            crate::killswitch::выключить();
+        } else if настройки.защита {
+            crate::killswitch::включить(&свои)?;
+        } else {
+            crate::killswitch::выключить();
+        }
+
+        if !конфиг.is_object() {
+            return Err("Этот сервер в подписке записан неверно. Обновите подписку".into());
+        }
+        let mut готовый = собрать_конфиг(конфиг);
+        шаг_начать("адреса серверов", false);
+        let старт = std::time::Instant::now();
+        let имена = crate::serverdns::имена(&готовый);
+        let всего = имена.len();
+        let адреса = crate::serverdns::узнать_все(имена).await;
+        записать_событие(&format!(
+            "адреса серверов: узнано {} из {всего} за {:.1} с",
+            адреса.len(),
+            старт.elapsed().as_secs_f32()
+        ));
+        crate::serverdns::вписать(&mut готовый, &адреса);
+        let mut адреса_серверов: Vec<String> =
+            адреса.values().flatten().map(|а| а.to_string()).collect();
+        адреса_серверов.extend(crate::serverdns::адреса_в_конфиге(&готовый));
+        match движок {
+            Движок::SingBox => crate::engine::xray_за_singbox(&mut готовый),
+            Движок::Прокси => crate::engine::xray_прокси(&mut готовый),
+            Движок::XrayTun => {}
+        }
+
+        let путь_конфига = папка()?.join("current.json");
+        std::fs::write(
+            &путь_конфига,
+            serde_json::to_vec_pretty(&готовый).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("не удалось записать конфигурацию: {e}"))?;
+        let журнал = папка()?.join("xray.log");
+        let _ = std::fs::rename(&журнал, папка()?.join("xray.prev.log"));
+        let _ = std::fs::rename(папка()?.join("singbox.log"), папка()?.join("singbox.prev.log"));
+        отметка_поставить();
+
+        шаг_начать("запуск ядра", false);
+        match запустить(ядро, &путь_конфига, &журнал, &self.ресурсы) {
+            Ok(дитя) => self.процесс = Some(дитя),
+            Err(беда) => {
+                отметка_снять();
+                let _ = std::fs::remove_file(&путь_конфига);
+                return Err(беда);
+            }
+        }
+        шаг_начать("ожидание ответа ядра", false);
+        let живо = self.дождаться_ядра(30, &журнал).await;
+        // Ключи подписки на диске больше не нужны: ядро их прочитало.
+        let _ = std::fs::remove_file(&путь_конфига);
+        if !живо {
+            let причина = последние_строки(&журнал).unwrap_or_default();
+            self.выключить();
+            return Err(if причина.is_empty() {
+                "Ядро не запустилось. Попробуйте ещё раз или другой сервер".into()
+            } else {
+                format!("Ядро не запустилось: {причина}")
+            });
+        }
+
+        match движок {
+            Движок::Прокси => {
+                шаг_начать("системный прокси", false);
+                if let Err(беда) = crate::sysproxy::поставить(crate::engine::ПОРТ_HTTP_ПРОКСИ) {
+                    self.выключить();
+                    return Err(беда);
+                }
+            }
+            Движок::SingBox => {
+                // Заслон от утечек DNS и IPv6 — как и с туннелем Xray.
+                if let Some(дитя) = &self.процесс {
+                    if let Err(беда) = crate::killswitch::заслон_поставить(&свои, дитя.id()) {
+                        записать_событие(&format!("заслон от утечек DNS и IPv6 не встал: {беда}"));
+                    }
+                }
+                шаг_начать("запуск sing-box", false);
+                let mut прямо: Vec<String> = vec![ядро.display().to_string()];
+                прямо.extend(настройки.мимо_vpn.iter().map(|п| п.путь.clone()));
+                let днс = crate::settings::адреса_днс(&настройки.днс);
+                if let Err(беда) = self.поднять_singbox(&singbox, &днс, &прямо, &адреса_серверов).await {
+                    self.выключить();
+                    return Err(беда);
+                }
+            }
+            Движок::XrayTun => {}
+        }
+
+        записать_событие(&format!("способ подключения: {}", движок.код()));
+        шаг_начать("", false);
+        let (всего, долгие) = шаги_подключения();
+        if всего >= 5.0 {
+            записать_событие(&format!("подключение шло {всего:.1} с, дольше всего: {долгие}"));
+        }
+        Ok(())
+    }
+
+    /// Запустить sing-box и дождаться, пока его адаптер встанет и заберёт
+    /// трафик. Адаптер с прошлого сеанса мог ещё не уйти — тогда вторая
+    /// попытка под другим именем, как и у туннеля Xray.
+    async fn поднять_singbox(
+        &mut self,
+        singbox: &PathBuf,
+        днс: &[String],
+        прямо: &[String],
+        адреса_серверов: &[String],
+    ) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        let папка = папка()?;
+        let журнал = папка.join("singbox.log");
+        let путь = папка.join("singbox.json");
+        let mut причина = String::new();
+        for попытка in 1..=2 {
+            let имя = if попытка == 1 { ИМЯ_ТУННЕЛЯ.to_string() } else { format!("{ИМЯ_ТУННЕЛЯ} 2") };
+            let конфиг = crate::engine::конфиг_singbox(&имя, днс, прямо, адреса_серверов);
+            std::fs::write(&путь, serde_json::to_vec_pretty(&конфиг).map_err(|e| e.to_string())?)
+                .map_err(|e| format!("не удалось записать конфигурацию sing-box: {e}"))?;
+            let файл = std::fs::File::create(&журнал).map_err(|e| e.to_string())?;
+            let ошибки = файл.try_clone().map_err(|e| e.to_string())?;
+            let дитя = Command::new(singbox)
+                .args(["run", "-c", &путь.display().to_string(), "-D", &папка.display().to_string()])
+                .current_dir(&self.ресурсы)
+                .stdout(файл)
+                .stderr(ошибки)
+                .creation_flags(0x08000000)
+                .spawn()
+                .map_err(|e| format!("не удалось запустить sing-box: {e}"))?;
+            self.помощник = Some(дитя);
+
+            let конец = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            let mut готов = false;
+            while std::time::Instant::now() < конец {
+                if let Some(п) = self.помощник.as_mut() {
+                    if !matches!(п.try_wait(), Ok(None)) {
+                        break;
+                    }
+                }
+                if crate::winnet::адаптер_несёт_трафик(&имя) {
+                    готов = true;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            let _ = std::fs::remove_file(&путь);
+            if готов {
+                return Ok(());
+            }
+            if let Some(mut п) = self.помощник.take() {
+                let _ = п.kill();
+                let _ = п.wait();
+            }
+            let текст = std::fs::read_to_string(&журнал).unwrap_or_default();
+            причина = последние_строки(&журнал).unwrap_or_default();
+            let адаптер_занят = ["already exists", "0x000000B7", "Failed to setup adapter", "Timed out waiting for device"]
+                .iter()
+                .any(|с| текст.contains(с));
+            if !адаптер_занят {
+                break;
+            }
+            записать_событие(&format!("адаптер CryVPN ещё занят, sing-box поднимает туннель как «{ИМЯ_ТУННЕЛЯ} 2»"));
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        Err(if причина.is_empty() {
+            "sing-box не поднял туннель. Попробуйте ещё раз или выберите туннель Xray".into()
+        } else {
+            format!("sing-box не поднял туннель: {причина}")
+        })
+    }
 }
 
 impl Drop for Туннель {
@@ -1726,7 +1950,13 @@ pub fn вылечить_после_падения() -> bool {
     // ядра. Пережить перезапуск они не должны ни в каком случае.
     if let Ok(п) = папка() {
         let _ = std::fs::remove_file(п.join("current.json"));
+        let _ = std::fs::remove_file(п.join("singbox.json"));
     }
+    // Приложение упало при включённом системном прокси — возвращаем его,
+    // иначе браузеры остались бы без интернета. Не трогали — ничего не
+    // происходит.
+    #[cfg(windows)]
+    crate::sysproxy::вернуть();
 
     let Some(п) = отметка() else { return false };
     if !п.exists() {
@@ -1749,7 +1979,7 @@ fn прибить_чужие_ядра() {
     let Ok(мы) = std::env::current_exe() else { return };
     let Some(папка_установки) = мы.parent() else { return };
     let скрипт = format!(
-        "Get-Process xray -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{}*' }} | Stop-Process -Force",
+        "Get-Process xray,sing-box -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{}*' }} | Stop-Process -Force",
         папка_установки.display().to_string().replace('\'', "''")
     );
     let _ = Command::new("powershell")

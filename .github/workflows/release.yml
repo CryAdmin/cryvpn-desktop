@@ -29,6 +29,12 @@ jobs:
         with:
           workspaces: src-tauri
 
+      # sing-box собирается из исходников (scripts/resources.ps1).
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+
       - name: Ядро и драйвер (со сверкой контрольных сумм)
         shell: pwsh
         run: ./scripts/resources.ps1
