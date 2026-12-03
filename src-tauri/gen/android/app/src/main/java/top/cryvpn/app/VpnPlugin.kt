@@ -47,6 +47,11 @@ class InstallArgs {
 }
 
 @InvokeArg
+class BootArgs {
+  var on: Boolean = false
+}
+
+@InvokeArg
 class StopArgs {
   var keep: Boolean = false
 }
@@ -118,6 +123,14 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     val out = JSObject()
     out.put("connect", at > 0 && System.currentTimeMillis() - at < 60_000)
     invoke.resolve(out)
+  }
+
+  /** Галка «Подключаться при включении телефона» — её читает BootConnectReceiver. */
+  @Command
+  fun bootConnect(invoke: Invoke) {
+    val args = invoke.parseArgs(BootArgs::class.java)
+    BootConnectReceiver.set(activity, args.on)
+    invoke.resolve()
   }
 
   /** Установленные приложения со значком запуска, кроме нас самих. */
