@@ -6,6 +6,21 @@
 Установщик лежит в разделе [Releases](../../releases). Рядом с ним —
 файл `.sha256` с контрольной суммой.
 
+## English
+
+**CryVPN** is the open-source desktop and Android client of the CryVPN service: it signs in, receives
+the user's subscription and brings up a system-wide VPN tunnel with one button.
+
+- Platforms: Windows 10 / 11 (x64), Android (arm64)
+- Built with [Tauri](https://tauri.app) (Rust + React); the tunnel is
+  [Xray-core](https://github.com/XTLS/Xray-core) with [Wintun](https://www.wintun.net) on Windows
+- Releases are built only by GitHub Actions from tagged commits
+  ([`release.yml`](.github/workflows/release.yml)), with SHA-256 checksums next to every file
+- No analytics, ads or third-party tracking; see the [Privacy policy](#privacy-policy) and the
+  [Code signing policy](#code-signing-policy)
+- Uninstall: *Settings → Apps → CryVPN* removes everything it changed
+- License: [GPL-3.0](LICENSE)
+
 ## Что умеет
 
 - вход по кнопке «Добавить подписку» со страницы подписки или почтой и
@@ -170,4 +185,6 @@ Privacy policy — см. раздел выше.
 - [Xray-core](https://github.com/XTLS/Xray-core) — MPL-2.0;
 - [Wintun](https://www.wintun.net) — готовые подписанные сборки, лицензия
   приложена к их архиву;
+- [sing-box](https://github.com/SagerNet/sing-box) — GPL-3.0, собирается
+  из исходников при сборке выпуска;
 - базы `geoip.dat` и `geosite.dat` — из выпуска Xray-core.
