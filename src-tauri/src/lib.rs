@@ -10,6 +10,7 @@ mod device;
 // сборки конфигураций идут на всех системах.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod engine;
+mod guard;
 mod link;
 mod net;
 mod paths;
@@ -660,6 +661,22 @@ fn настройки() -> settings::Настройки {
     settings::прочитать()
 }
 
+/// Защита ИИ: есть ли она здесь и включена ли — по самой системе.
+#[tauri::command]
+async fn защита_ии() -> guard::Состояние {
+    tokio::task::spawn_blocking(guard::состояние)
+        .await
+        .unwrap_or(guard::Состояние { доступно: false, включено: false })
+}
+
+/// Включить или выключить защиту ИИ. Отдаёт, что получилось на деле.
+#[tauri::command]
+async fn поменять_защиту_ии(включить: bool) -> Result<guard::Состояние, String> {
+    tokio::task::spawn_blocking(move || guard::поменять(включить).map(|_| guard::состояние()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn сохранить_настройки(новые: settings::Настройки) -> Result<(), String> {
     settings::записать(&новые)
@@ -804,6 +821,18 @@ pub fn run() {
             #[cfg(windows)]
             std::thread::spawn(settings::вернуть_автозапуск);
 
+            // Защита ИИ: на Windows — обновить свою службу вместе с CryVPN
+            // и вернуть её, если снесли; на Linux — освежать адреса ChatGPT
+            // и Copilot, пока приложение работает.
+            #[cfg(windows)]
+            std::thread::spawn(guard::привести_в_порядок);
+            #[cfg(target_os = "linux")]
+            std::thread::spawn(|| loop {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                guard::освежить();
+                std::thread::sleep(std::time::Duration::from_secs(270));
+            });
+
             // Ссылки cryvpn://: и те, с которыми нас запустили, и те, что
             // придут, пока мы работаем.
             let ручка = приложение.handle().clone();
@@ -898,6 +927,8 @@ pub fn run() {
             текущий_сервер,
             идёт_секунд,
             с_плитки,
+            защита_ии,
+            поменять_защиту_ии,
             подключиться_сразу,
             настройки_vpn,
             профиль_из_памяти,

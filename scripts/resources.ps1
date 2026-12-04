@@ -46,5 +46,17 @@ $code = $LASTEXITCODE
 Pop-Location
 if ($code -ne 0) { throw "sing-box build failed" }
 
+# Служба защиты ИИ — галка «Claude и ChatGPT только через VPN» (см.
+# src-tauri/src/guard.rs). Это CryVPN Guard AI, github.com/CryAdmin/CryGUARD
+# (MIT). Собираем из исходников, сверяем коммит метки.
+$GuardVersion = 'v1.2.5'
+$GuardCommit  = 'ab005e9670fad4609c74e92c7df27ec48fd90664'
+git -c advice.detachedHead=false clone -q --depth 1 --branch $GuardVersion https://github.com/CryAdmin/CryGUARD.git (Join-Path $tmp 'cryguard')
+$got = (git -C (Join-Path $tmp 'cryguard') rev-parse HEAD).Trim()
+if ($got -ne $GuardCommit) { throw "CryGUARD sources mismatch: expected $GuardCommit, got $got" }
+cargo build --release --locked --manifest-path (Join-Path $tmp 'cryguard\windows\Cargo.toml') --bin cryguard-ctl --target-dir (Join-Path $tmp 'cryguard-target')
+if ($LASTEXITCODE -ne 0) { throw "CryGUARD build failed" }
+Copy-Item (Join-Path $tmp 'cryguard-target\release\cryguard-ctl.exe') $dst -Force
+
 Remove-Item $tmp -Recurse -Force
 Get-ChildItem $dst | ForEach-Object { $_.Name + ' - ' + [math]::Round($_.Length/1MB,2) + ' MB' }

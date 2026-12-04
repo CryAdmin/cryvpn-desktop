@@ -1,0 +1,18 @@
+[Unit]
+Description=CryVPN: Claude, ChatGPT and Copilot only through VPN
+Documentation=https://github.com/CryAdmin/cryvpn-desktop
+DefaultDependencies=no
+# nftables.service грузит /etc/nftables.conf, а он обычно начинается с
+# «flush ruleset» — встаём после него, иначе нашу таблицу стёрли бы.
+After=local-fs.target nftables.service
+Before=network-pre.target
+Wants=network-pre.target
+ConditionPathExists=/etc/CryVPN/guard.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'exec "$(command -v nft || echo /usr/sbin/nft)" -f /etc/CryVPN/guard.nft'
+
+[Install]
+WantedBy=multi-user.target

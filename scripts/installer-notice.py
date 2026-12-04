@@ -16,11 +16,14 @@ TEXT = """\
 • в режиме «Системный прокси» меняет настройку прокси Windows.
 Выключили VPN или закрыли программу — всё это снимается, прежний прокси возвращается.
 
-По вашему выбору в настройках — задание планировщика «CryVPNAutostart» (галка «Запускать вместе с Windows»). Ссылки cryvpn:// открываются в CryVPN. Программа работает с правами администратора: без них не создать сетевой адаптер.
+По вашему выбору в настройках:
+• задание планировщика «CryVPNAutostart» (галка «Запускать вместе с Windows»);
+• служба «CryVPN Guard AI» в Program Files\\CryVPN Guard (галка «Claude и ChatGPT только через VPN»): правила сетевого экрана, которые не пускают Claude, ChatGPT и Copilot в интернет мимо VPN, даже когда CryVPN закрыт. Чтобы находить их адреса, служба спрашивает имена этих сервисов у 1.1.1.1 и 8.8.8.8.
+Ссылки cryvpn:// открываются в CryVPN. Программа работает с правами администратора: без них не создать сетевой адаптер.
 
 **Данные.** CryVPN обращается только к серверам сервиса CryVPN (вход, подписка, VPN-серверы) и к GitHub (проверка обновлений, без данных о вас). Аналитики, рекламы и счётчиков нет. Подробно: https://github.com/CryAdmin/cryvpn-desktop#privacy-policy
 
-**Удаление:** «Параметры → Приложения → CryVPN» убирает программу, задание автозапуска и ссылки cryvpn://.
+**Удаление:** «Параметры → Приложения → CryVPN» убирает программу, задание автозапуска, свою службу защиты с её правилами и ссылки cryvpn://.
 
 Лицензия: GNU GPL-3.0 — https://github.com/CryAdmin/cryvpn-desktop/blob/main/LICENSE
 
@@ -32,11 +35,14 @@ While the VPN is on, CryVPN:
 • in "System proxy" mode, changes the Windows proxy setting.
 Turning the VPN off or closing the app removes all of this and restores the previous proxy.
 
-Only if you enable "Start with Windows": a scheduled task "CryVPNAutostart". cryvpn:// links open in CryVPN. The app runs as administrator, which is required to create the network adapter.
+Only if you enable them in settings:
+• "Start with Windows": a scheduled task "CryVPNAutostart";
+• "Claude and ChatGPT only through VPN": the "CryVPN Guard AI" service in Program Files\\CryVPN Guard. Its firewall rules keep Claude, ChatGPT and Copilot from going online outside the VPN, even when CryVPN is closed. To find their addresses, it asks 1.1.1.1 and 8.8.8.8 for these services' host names.
+cryvpn:// links open in CryVPN. The app runs as administrator, which is required to create the network adapter.
 
 **Data.** CryVPN connects only to the CryVPN service (sign-in, subscription, VPN servers) and to GitHub (update check, no personal data). No analytics, ads or trackers. Privacy policy: https://github.com/CryAdmin/cryvpn-desktop#privacy-policy
 
-**Uninstall:** Settings → Apps → CryVPN removes the app, the autostart task and cryvpn:// links.
+**Uninstall:** Settings → Apps → CryVPN removes the app, the autostart task, its own protection service with its rules, and cryvpn:// links.
 
 License: GNU GPL-3.0
 """

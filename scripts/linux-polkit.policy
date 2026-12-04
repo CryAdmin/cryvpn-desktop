@@ -18,4 +18,19 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/CryVPN/cryvpn-dns</annotate>
   </action>
+  <!-- «Claude и ChatGPT только через VPN»: поставить или снять свою
+       таблицу nftables. Сценарий ничего другого не умеет: см.
+       /usr/lib/CryVPN/cryvpn-guard. -->
+  <action id="top.cryvpn.app.guard">
+    <description>Keep AI services (Claude, ChatGPT, Copilot) behind the VPN</description>
+    <description xml:lang="ru">Пускать Claude, ChatGPT и Copilot только через VPN</description>
+    <message>CryVPN sets firewall rules for AI services</message>
+    <message xml:lang="ru">CryVPN задаёт правила сетевого экрана для сервисов ИИ</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/CryVPN/cryvpn-guard</annotate>
+  </action>
 </policyconfig>

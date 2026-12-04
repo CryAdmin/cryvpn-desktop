@@ -12,4 +12,7 @@ if [ -x "$SC" ] && [ -f /usr/lib/CryVPN/resources/xray ]; then
 fi
 # Сценарий, задающий DNS туннеля: запускать его должны мочь, менять — нет.
 [ -f /usr/lib/CryVPN/cryvpn-dns ] && chown root:root /usr/lib/CryVPN/cryvpn-dns && chmod 755 /usr/lib/CryVPN/cryvpn-dns
+# Сценарий защиты ИИ — так же: запускать можно, менять нельзя.
+[ -f /usr/lib/CryVPN/cryvpn-guard ] && chown root:root /usr/lib/CryVPN/cryvpn-guard && chmod 755 /usr/lib/CryVPN/cryvpn-guard
+command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload >/dev/null 2>&1
 exit 0
