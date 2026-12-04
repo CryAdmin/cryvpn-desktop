@@ -21,6 +21,12 @@
     ],
     "resources": [
       "resources/*"
-    ]
+    ],
+    "licenseFile": "windows/notice.rtf",
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
   }
 }

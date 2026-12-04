@@ -120,6 +120,23 @@ pub fn записать(новые: &Настройки) -> Result<(), String> {
     std::fs::write(п, текст).map_err(|e| e.to_string())
 }
 
+/// Галка «Запускать вместе с Windows» стоит, а задания нет — ставим снова.
+#[cfg(windows)]
+pub fn вернуть_автозапуск() {
+    use std::os::windows::process::CommandExt;
+    if !прочитать().с_виндой {
+        return;
+    }
+    let есть = std::process::Command::new("schtasks")
+        .args(["/query", "/tn", "CryVPNAutostart"])
+        .creation_flags(0x08000000)
+        .output()
+        .is_ok_and(|в| в.status.success());
+    if !есть {
+        let _ = автозапуск(true);
+    }
+}
+
 /// Задание планировщика с повышенными правами: только так приложение,
 /// которому нужны права администратора, стартует при входе без окна
 /// согласия.
