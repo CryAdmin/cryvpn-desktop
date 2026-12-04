@@ -104,6 +104,25 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib
 
+      # Сценарий защиты ИИ (scripts/linux-cryvpn-guard.sh) — на настоящем
+      # ядре: nft принимает правила, Claude по обычной сети получает отказ
+      # сразу, остальной интернет работает, «off» убирает всё.
+      - name: Защита ИИ на nftables
+        run: |
+          sudo apt-get install -y nftables
+          G=scripts/linux-cryvpn-guard.sh
+          if sudo sh $G on '1.2.3.4;flush'; then echo "сценарий принял не адрес"; exit 1; fi
+          set +e; curl -sk -m 10 -o /dev/null https://160.79.104.10/; before=$?; set -e
+          sudo sh $G on 104.18.32.47 2606:4700::6810:202f 160.79.104.10
+          sudo nft list table inet cryvpn_guard
+          set +e; curl -sk -m 10 -o /dev/null https://160.79.104.10/; after=$?; set -e
+          echo "до: $before, с защитой: $after"
+          [ "$after" -eq 7 ] || { echo "Claude не закрыт"; exit 1; }
+          curl -sS -m 15 -o /dev/null https://github.com/
+          sudo sh $G off
+          if sudo nft list table inet cryvpn_guard >/dev/null 2>&1; then echo "таблица осталась"; exit 1; fi
+          test ! -e /etc/CryVPN/guard.nft
+
       - name: Сборка пакетов
         run: npm run tauri build
 
