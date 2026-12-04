@@ -123,6 +123,26 @@ jobs:
           if sudo nft list table inet cryvpn_guard >/dev/null 2>&1; then echo "таблица осталась"; exit 1; fi
           test ! -e /etc/CryVPN/guard.nft
 
+      # IPv6 в туннель (core.rs, Linux): ядро должно принять маршрут IPv6
+      # и прописать его на адаптер CryVPN. Проверяем на тестовых сетях,
+      # чтобы не увести в туннель интернет самой машины сборки.
+      - name: Ядро прописывает маршрут IPv6 в туннель
+        run: |
+          cat > /tmp/tun.json <<'EOF'
+          {"log":{"loglevel":"warning"},
+           "inbounds":[{"tag":"tun","protocol":"tun","settings":{"name":"CryVPN","mtu":1500,
+             "gateway":["198.19.77.1/30"],"autoSystemRoutingTable":["198.51.100.0/24","2001:db8::/32"],
+             "autoOutboundsInterface":"auto"}}],
+           "outbounds":[{"protocol":"freedom"}]}
+          EOF
+          sudo src-tauri/resources-linux/xray run -c /tmp/tun.json > /tmp/xray.log 2>&1 &
+          sleep 5
+          cat /tmp/xray.log
+          ip route show 198.51.100.0/24
+          ip -6 route show 2001:db8::/32
+          ip -6 route show 2001:db8::/32 | grep -q "dev CryVPN" || { echo "маршрут IPv6 не прописан"; exit 1; }
+          sudo pkill -f "xray run -c /tmp/tun.json" || true
+
       - name: Сборка пакетов
         run: npm run tauri build
 
