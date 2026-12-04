@@ -27,6 +27,74 @@ const БАЗЫ: [&str; 3] = [
     "https://crysubik.com/api",
 ];
 
+/// Адреса наших серверов на случай, когда имя не находится.
+///
+/// 04.12.2026 двое не смогли войти — ни почтой, ни через Telegram, причём
+/// один был на Wi-Fi: телефон не находил ни одного из трёх имён, даже
+/// `crysubik.com`, хотя серверы работали. Так бывает при сломанном DNS
+/// у роутера или провайдера и при чужом VPN, который перехватывает DNS.
+///
+/// Зашитый адрес идёт в ход ТОЛЬКО когда система имя не нашла. Имя для
+/// TLS остаётся прежним, сертификат проверяется как обычно — подменить
+/// сервер этим путём нельзя. Сменится адрес у сервера — запасной просто
+/// перестанет помогать, а обычный путь по имени работает как раньше.
+const ЗАШИТЫЕ: [(&str, [u8; 4]); 4] = [
+    ("crysubik.com", [103, 119, 19, 171]),
+    ("api.cryvps.com", [177, 1, 200, 67]),
+    ("cryvps.com", [177, 1, 200, 67]),
+    ("sub.cryvps.com", [177, 1, 200, 67]),
+];
+
+fn зашитый_адрес(имя: &str) -> Option<std::net::IpAddr> {
+    let имя = имя.trim_end_matches('.').to_ascii_lowercase();
+    ЗАШИТЫЕ
+        .iter()
+        .find(|(своё, _)| *своё == имя)
+        .map(|(_, ip)| std::net::IpAddr::from(*ip))
+}
+
+/// Поиск адресов: сначала как обычно, через систему; не нашлось —
+/// для наших серверов берём зашитый адрес (см. `ЗАШИТЫЕ`).
+struct ПоискСЗапасом;
+
+impl reqwest::dns::Resolve for ПоискСЗапасом {
+    fn resolve(&self, имя: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let имя = имя.as_str().to_string();
+        Box::pin(async move {
+            let беда = match tokio::net::lookup_host((имя.as_str(), 0)).await {
+                Ok(адреса) => {
+                    let адреса: Vec<std::net::SocketAddr> = адреса.collect();
+                    if !адреса.is_empty() {
+                        return Ok(Box::new(адреса.into_iter()) as reqwest::dns::Addrs);
+                    }
+                    None
+                }
+                Err(e) => Some(e),
+            };
+            if let Some(ip) = зашитый_адрес(&имя) {
+                записать_ошибку("поиск адреса", &format!("{имя} не нашёлся, идём на {ip}"));
+                let адрес = std::net::SocketAddr::new(ip, 0);
+                return Ok(Box::new(std::iter::once(адрес)) as reqwest::dns::Addrs);
+            }
+            Err(match беда {
+                Some(e) => Box::new(e) as Box<dyn std::error::Error + Send + Sync>,
+                None => format!("{имя}: адрес не найден").into(),
+            })
+        })
+    }
+}
+
+/// Что сказать человеку, когда до сервера не дозвонились. Техническая
+/// причина уходит в errors.log; «dns error ← failed to lookup…» на экране
+/// человеку ничего не говорит.
+fn нет_связи(причина: &str) -> String {
+    if причина.contains("dns error") {
+        "Не удаётся найти сервер. Проверьте интернет или выключите другой VPN".to_string()
+    } else {
+        format!("Нет связи с сервером: {причина}")
+    }
+}
+
 /// Какой адрес сработал в прошлый раз — с него и начинаем.
 static РАБОЧАЯ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -186,6 +254,8 @@ impl Кабинет {
     pub fn новый() -> Result<Self, String> {
         let http = reqwest::Client::builder()
             .user_agent(ПРЕДСТАВЛЕНИЕ)
+            // Не нашлось имя — идём на зашитый адрес (см. ЗАШИТЫЕ).
+            .dns_resolver(Arc::new(ПоискСЗапасом))
             // Системный прокси не используем никогда. Его прописывают
             // другие VPN-клиенты, и адрес этот — локальный порт, который
             // живёт, пока жив тот клиент. Библиотека читает настройку один
@@ -221,7 +291,7 @@ impl Кабинет {
                 let причина = расшифровать_ошибку(e);
                 записать_ошибку(путь, &причина);
                 if вовремя {
-                    format!("Нет связи с сервером: {причина}")
+                    нет_связи(&причина)
                 } else {
                     "Сервер не ответил. Проверьте интернет".to_string()
                 }
@@ -385,7 +455,7 @@ impl Кабинет {
                 .map_err(|e| {
                     let причина = расшифровать_ошибку(e);
                     записать_ошибку("профиль", &причина);
-                    format!("Нет связи с сервером: {причина}")
+                    нет_связи(&причина)
                 })?;
 
             if ответ.status() == 401 {
@@ -1695,5 +1765,42 @@ mod проверки_оплаты {
         assert!(!срок_вышел(1_800_000_000, 1_799_999_999));
         assert!(срок_вышел(1_800_000_000, 1_800_000_000));
         assert!(срок_вышел(1_700_000_000, 1_800_000_000));
+    }
+}
+
+#[cfg(test)]
+mod проверки_запасного_адреса {
+    use super::*;
+
+    #[test]
+    fn свои_серверы_знаем() {
+        assert_eq!(зашитый_адрес("crysubik.com"), Some([103, 119, 19, 171].into()));
+        assert_eq!(зашитый_адрес("API.cryvps.com."), Some([177, 1, 200, 67].into()));
+        assert_eq!(зашитый_адрес("sub.cryvps.com"), Some([177, 1, 200, 67].into()));
+    }
+
+    #[test]
+    fn чужие_имена_не_подменяем() {
+        for имя in ["github.com", "evil.crysubik.com", "crysubik.com.evil", "cryvps.co", ""] {
+            assert_eq!(зашитый_адрес(имя), None, "{имя}");
+        }
+    }
+
+    #[test]
+    fn у_каждого_адреса_приложения_есть_запасной() {
+        let подписка = ["https://sub.cryvps.com/x", "https://crysubik.com/x"];
+        for адрес in БАЗЫ.iter().chain(подписка.iter()) {
+            let имя = адрес.trim_start_matches("https://").split('/').next().unwrap();
+            assert!(зашитый_адрес(имя).is_some(), "{имя} без запасного адреса");
+        }
+    }
+
+    #[test]
+    fn ошибку_dns_объясняем_по_человечески() {
+        let т = нет_связи(
+            "error sending request ← client error (Connect) ← dns error ← failed to lookup address information",
+        );
+        assert!(!т.contains("dns"), "{т}");
+        assert!(нет_связи("connection refused").contains("connection refused"));
     }
 }
