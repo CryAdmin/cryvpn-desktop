@@ -14,6 +14,9 @@ import { listen } from "@tauri-apps/api/event";
 
 let спрятано = false;
 
+/** Android или iPhone: там свёрнутое окно не должно будить телефон. */
+export const телефон = /Android|iPhone|iPad/.test(navigator.userAgent);
+
 /** Видит ли сейчас кто-нибудь окно. */
 export const спит = () => спрятано || document.hidden;
 

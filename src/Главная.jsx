@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { спит } from "./сон.js";
+import { спит, телефон } from "./сон.js";
 import Флаг, { безФлага } from "./Флаг.jsx";
 import Настройки from "./Настройки.jsx";
 
@@ -616,7 +616,23 @@ export default function Главная({ профиль, обновить, вы�
         установитьСекунды(с);
       })
       .catch(() => {});
-    const таймер = setInterval(async () => {
+    let занят = false;
+    const тик = async () => {
+      // Телефон: свёрнутое приложение не спрашивает ядро вовсе. Раньше
+      // опрос шёл раз в секунду и в фоне, будил телефон и садил батарею
+      // (жалоба 09.12.2026: CryVPN первым в списке расхода). За туннелем
+      // в фоне следит служба VPN сама, а вернулся человек в окно —
+      // проверяем сразу, не дожидаясь следующей секунды.
+      if (телефон && document.hidden) return;
+      if (занят) return;
+      занят = true;
+      try {
+        await шаг();
+      } finally {
+        занят = false;
+      }
+    };
+    const шаг = async () => {
       // Окно спрятано или свёрнуто — часы не перерисовываем: каждая
       // перерисовка будила бы встроенный браузер зря. За самим туннелем
       // следим как обычно.
@@ -708,8 +724,16 @@ export default function Главная({ профиль, обновить, вы�
       } catch {
         /* счётчики — не повод шуметь */
       }
-    }, 1000);
-    return () => clearInterval(таймер);
+    };
+    const таймер = setInterval(тик, 1000);
+    const вернулись = () => {
+      if (!document.hidden) тик();
+    };
+    document.addEventListener("visibilitychange", вернулись);
+    return () => {
+      clearInterval(таймер);
+      document.removeEventListener("visibilitychange", вернулись);
+    };
   }, [состояние]);
 
   // Подписку перечитываем с той частотой, которую назначила панель:
